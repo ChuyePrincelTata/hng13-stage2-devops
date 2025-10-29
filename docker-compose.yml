@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+  # Blue Application Instance
+  # This is one of your Node.js backend services
+  app_blue:
+    image: ${BLUE_IMAGE}
+    container_name: app_blue
+    environment:
+      # Tell the app it's the "blue" pool
+      - APP_POOL=blue
+      # Pass the release ID so the app returns it in X-Release-Id header
+      - RELEASE_ID=${RELEASE_ID_BLUE}
+      # Tell the app which port to run on
+      - PORT=${PORT:-3000}
+    ports:
+      # Expose directly on 8081 for grader to trigger chaos
+      - "8081:${PORT:-3000}"
+    networks:
+      - app_network
+    healthcheck:
+      # Docker will check if app is healthy via /healthz endpoint
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:${PORT:-3000}/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # Green Application Instance
+  # Identical to Blue but with different environment variables
+  app_green:
+    image: ${GREEN_IMAGE}
+    container_name: app_green
+    environment:
+      - APP_POOL=green
+      - RELEASE_ID=${RELEASE_ID_GREEN}
+      - PORT=${PORT:-3000}
+    ports:
+      # Expose directly on 8082 for grader to trigger chaos
+      - "8082:${PORT:-3000}"
+    networks:
+      - app_network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:${PORT:-3000}/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # Nginx Reverse Proxy
+  # This sits in front of Blue/Green and handles failover
+  nginx:
+    image: nginx:alpine
+    container_name: nginx_proxy
+    ports:
+      # Public endpoint - all client requests come here
+      - "8080:80"
+    volumes:
+      # Mount the entrypoint script that generates the config
+      - ./nginx/entrypoint.sh:/docker-entrypoint.d/40-generate-config.sh:ro
+    environment:
+      # Pass these to the entrypoint script for config generation
+      - ACTIVE_POOL=${ACTIVE_POOL}
+      - PORT=${PORT:-3000}
+    networks:
+      - app_network
+    depends_on:
+      # Wait for both apps to start before starting Nginx
+      - app_blue
+      - app_green
+    restart: unless-stopped
+
+networks:
+  # Bridge network so containers can talk to each other
+  app_network:
+    driver: bridge
